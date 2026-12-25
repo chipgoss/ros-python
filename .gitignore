@@ -1,0 +1,13 @@
+# virtual environment - never commit it
+.venv/
+
+# Python and pytest leftovers
+__pycache__/
+.pytest_cache/
+
+# test output and ROS bag recordings (too big for git)
+reports/
+bags/
+
+# PyCharm settings
+.idea/
