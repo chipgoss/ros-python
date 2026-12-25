@@ -20,6 +20,7 @@ The idea is simple: give the robot an input (a command, a recording, a fake sens
 - [How work gets done here](#how-work-gets-done-here)
 - [ROS 2 quick reference](#ros-2-quick-reference)
 - [Lessons learned](#lessons-learned)
+- [Hands-on log](#hands-on-log)
 - [Roadmap](#roadmap)
 
 ---
@@ -213,16 +214,51 @@ When moving code between repos: **copy first, get it green in the new home, then
 
 ### Concepts
 
-| Concept | What it is |
-| --- | --- |
-| **Node** | A program with one job, like publishing sensor data or driving a motor |
-| **Topic** | A named channel; publishers send, subscribers listen |
-| **Service** | One request, one response (spawn a turtle) |
-| **Action** | A longer goal that reports progress before it finishes (rotate to an angle) |
-| **Parameter** | A node setting you can read or change while it runs |
-| **Bag** | A timestamped recording of topic messages you can replay |
+A robot is programs (nodes) talking over channels (topics). QA tests what goes in and what comes out.
 
-`cmd_vel` is in the **robot's** frame: positive `x` means forward from the robot's point of view. A turtlesim `Pose` `x`/`y` is position on the **map**. Which way the robot moves on the map depends on its heading.
+| Concept | What it is | Think of it as |
+| --- | --- | --- |
+| **Node** | A program with one job (camera, teleop, turtlesim) | A microservice |
+| **Topic** | A named channel nodes publish to and subscribe to | A subreddit |
+| **Service** | One request, one reply (`/spawn`, `/reset`) | A REST call |
+| **Action** | A long job that reports progress (`rotate_absolute`) | A walkie-talkie: "over", updates, "done" |
+| **Parameter** | A node's setting (background color, a detection threshold) | A config file |
+| **Bag** | A timestamped recording of topic messages | A pcap for Wireshark, or a DVR |
+
+**Sense, decide, act:** sensing (perception) is seeing, deciding (planning) is choosing, acting (behavior) is moving. If it moves, it's acting.
+
+**Which tool tests what:**
+
+- **Bag replay** tests perception: did it see the spill? The recording can't react, so it can't test behavior.
+- **Simulator (Gazebo)** tests behavior: did it stop in time? The world reacts when the robot moves.
+- **Testing layers:** unit tests (one function), integration tests (a few nodes, fake input, check output), system tests (whole robot in sim or a test area).
+
+**Two coordinate views:** `cmd_vel` `x` means forward from the **robot's** point of view. Turtlesim `Pose` `x`/`y` is the **map**: x left to right, y bottom to top, (0, 0) at the bottom left. Where "forward" lands on the map depends on which way the robot faces.
+
+### Anatomy of the bag test
+
+Play a recording, listen on a topic, check a value. Same shape as a Selenium test: set up, act, assert, clean up.
+
+1. Start ROS and make a listener node that subscribes to `/turtle1/pose`.
+2. On every pose message, ROS calls the callback, which saves `x` and `y` into lists (about 62 a second).
+3. Play the bag from Python with `subprocess`, starting 60 seconds in to skip dead air.
+4. While the bag plays, `spin_once` lets ROS hand messages to the listener.
+5. Clean up (like `driver.quit()`), then assert on the lists.
+
+```python
+def test_turtle_reaches_right_side():
+    rclpy.init()
+    listener = PoseListener()                       # subscribes to /turtle1/pose
+    bag = subprocess.Popen(
+        ['ros2', 'bag', 'play', 'turtle_run', '--start-offset', '60'])
+    while bag.poll() is None:                       # while the bag is still playing
+        rclpy.spin_once(listener, timeout_sec=0.1)  # deliver waiting messages
+    listener.destroy_node()
+    rclpy.shutdown()
+    assert max(listener.xs) > 9                     # drove right: x went from 5.5 to about 10.4
+```
+
+**Prove it can fail:** change the 9 to 11. It goes red, and pytest prints the real value, so you see why. A test that has never failed might not be testing anything.
 
 ### Commands
 
@@ -236,9 +272,13 @@ When moving code between repos: **copy first, get it green in the new home, then
 | `ros2 topic list` | List active topics |
 | `ros2 topic echo /turtle1/pose` | Watch messages on a topic |
 | `ros2 service call /spawn turtlesim_msgs/srv/Spawn "{x: 2.0, y: 2.0, theta: 0.0, name: 'turtle2'}"` | Spawn a second turtle |
+| `ros2 param list` | See every node's settings |
 | `ros2 param set /turtlesim background_r 255` | Change a parameter |
 | `ros2 action send_goal /turtle1/rotate_absolute turtlesim_msgs/action/RotateAbsolute "{theta: 3.14}" --feedback` | Send an action goal with feedback |
-| `ros2 run rqt_graph rqt_graph` | Draw the node/topic map |
+| `ros2 run rqt_graph rqt_graph` | Draw the node/topic map (set the dropdown to Nodes/Topics (all)) |
+| `ros2 bag play -h \| grep offset` | Search a command's help |
+
+Every command follows the Git pattern: `ros2`, then a subcommand.
 
 ### Record and replay a bag
 
@@ -268,6 +308,25 @@ A bag replays the same thing every time, which makes it great for repeatable inp
 - **A delete isn't real until it's committed.**
 - **Verify what Copilot writes.** It suggested `--maxfail` and `-q`, which would stop at the first failure and hide test names. `-v` was the right call.
 - **Read the whole error name.** `AttributeError` is not `AssertionError`.
+- **Copy-paste carry-over.** Copying a test kept the old `min`, `<`, and comment. Check every line you didn't mean to keep.
+- **TabError.** A tab and spaces look identical. Retype the indent with the space bar.
+- **Foxglove sloping lines.** With few messages, the graph joins the dots. Only the dots are real.
+- **Teleop keys.** Arrows publish `cmd_vel`; letter keys use the `rotate_absolute` action. Click the teleop terminal, not the turtle window.
+- **Newer ROS.** Turtlesim message types live in `turtlesim_msgs`, and `bag record` needs `--topics`.
+
+---
+
+## Hands-on log
+
+| Date | What I did | Card |
+| --- | --- | --- |
+| Dec 25 | Built this repo: structure, venv, moved FakeRobot/status/log tests in, GitHub Actions | JT-57 |
+| Dec 25 | Two pytest tests that replay the turtle bag and assert on pose x and y; broke each on purpose | JT-74 Done |
+| Dec 24 | Recorded a turtle run as a bag, bag info, replay with offset and pause/step, read it in Foxglove | JT-44 Done |
+| Dec 22–24 | FakeRobot harness in `selenium-py`: battery, ready flag, subprocess, log check, polling, fixture | JT-57 |
+| Dec 22 | Spawned a second turtle with a service call; changed the background with a parameter | JT-56 Done |
+| Dec 21 | Turtlesim + teleop, `cmd_vel` Twist messages, rqt_graph, sent an action goal, auto-source in `.bashrc`; talker test | JT-56 |
+| Dec 18 | Installed ROS 2 Lyrical on Ubuntu 26.04; ran talker, topic echo, node info | JT-44 |
 
 ---
 
