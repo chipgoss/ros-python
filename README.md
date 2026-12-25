@@ -38,7 +38,8 @@ ros-python/
 ├── robot_sim/                  # the "product" side: code under test
 │   ├── __init__.py
 │   ├── fake_robot.py           # FakeRobot: battery, drive, charge, is_ready
-│   └── robot_status.py         # tiny program that prints "Status: Ready"
+│   ├── robot_status.py         # tiny program that prints "Status: Ready"
+│   └── talker.py               # ROS node: publishes "hello robot" on chatter every second
 └── tests/                      # the testing side
     ├── __init__.py
     ├── conftest.py             # shared fixtures (the robot fixture)
@@ -48,9 +49,14 @@ ros-python/
     │   ├── test_robot_reports_ready.py
     │   └── test_log_has_no_errors.py
     ├── ros/                    # needs a running ROS 2 system (VM only)
-    │   └── __init__.py
+    │   ├── __init__.py
+    │   ├── test_talker.py
+    │   └── test_turtle_bag.py
     └── data/
         └── robot.log           # sample log the log check reads
+
+bags/                           # git-ignored; lives on the VM only
+└── turtle_run/                 # the recorded turtle run the bag tests replay
 ```
 
 **Why the split?** `robot_sim` is the thing being tested. `tests` is the thing doing the testing. Keeping them apart is how real projects are laid out, and it means a test can never quietly depend on something it shouldn't.
@@ -97,7 +103,13 @@ Environment: Ubuntu 26.04, ROS 2 Lyrical, Python 3.14.4, pytest 9.0.2.
 source /opt/ros/lyrical/setup.bash
 ```
 
-2. Clone the repo and create the venv. **Check "Inherit packages from base interpreter"** when creating it in PyCharm, or use the flag below. Without it, the venv can't see `rclpy`, which comes from the ROS install, not from pip.
+2. Ubuntu doesn't ship the venv module by default. Install it once:
+
+```bash
+sudo apt install python3.14-venv
+```
+
+3. Clone the repo (on the VM it lives at `~/PycharmProjects/ros-python`) and create the venv. **Check "Inherit packages from base interpreter"** when creating it in PyCharm, or use the flag below. Without it, the venv can't see `rclpy`, which comes from the ROS install, not from pip.
 
 ```bash
 python3 -m venv --system-site-packages .venv
@@ -105,11 +117,29 @@ source .venv/bin/activate
 pip install -r requirements.txt
 ```
 
-3. Quick check that ROS is visible:
+4. Quick check that ROS is visible:
 
 ```bash
 python3 -c "import rclpy; print('rclpy OK')"
 ```
+
+5. Put the bag where the tests expect it. The bag tests replay `bags/turtle_run`, relative to the repo root. Bags are git-ignored, so copy or record it there yourself:
+
+```bash
+mkdir -p bags
+cp -r ~/ros_practice/turtle_run bags/
+```
+
+**PyCharm on the VM:** with 4 GB of RAM, PyCharm gets killed (signal 9, out of memory). Until the VM gets more RAM, do git from the terminal instead:
+
+```bash
+git switch -c my-branch
+git add .
+git commit -m "Say what changed"
+git push -u origin my-branch
+```
+
+Pushing from the terminal asks for a GitHub personal access token, not your password. Paste it when prompted; never put it in a file in the repo.
 
 ---
 
@@ -165,12 +195,20 @@ Reads `tests/data/robot.log` and fails if any line contains "error" (any capital
 
 Note: a `WARN:` line passes. A test only catches what you tell it to look for.
 
-### `tests/ros/` (moving in from the VM)
+### `tests/ros/`
 
 | Test | What it checks |
 | --- | --- |
 | `test_talker.py` | A fixture starts `rclpy`, subscribes to `chatter`, waits up to 5 s, and asserts it heard `hello robot` |
 | `test_turtle_bag.py` | Replays the `turtle_run` bag and checks the turtle moved right (`max(x) > 9`) and down (`min(y) < 3`) |
+
+**Before running:** the talker test needs the talker running in a second terminal (ROS sourced, from the repo root):
+
+```bash
+python3 robot_sim/talker.py
+```
+
+The bag tests start their own playback, so nothing else needs to run. Close turtlesim first so the only pose messages come from the bag. Each bag test replays about a minute, so `pytest tests/ros -v` takes about 2 minutes.
 
 **Reading a ROS failure by its timing:** a failure in under a second means the wait loop never ran (a test bug). A failure after the full 5 s means it waited and heard nothing (the publisher is probably down).
 
@@ -312,6 +350,9 @@ A bag replays the same thing every time, which makes it great for repeatable inp
 - **TabError.** A tab and spaces look identical. Retype the indent with the space bar.
 - **Foxglove sloping lines.** With few messages, the graph joins the dots. Only the dots are real.
 - **Teleop keys.** Arrows publish `cmd_vel`; letter keys use the `rotate_absolute` action. Click the teleop terminal, not the turtle window.
+- **Fail it on purpose, then read the timing.** With the talker stopped, the talker test failed after the full 5.5 s: it waited and heard nothing, so the publisher was down, not the test.
+- **The venv can't see `rclpy` without `--system-site-packages`,** and Ubuntu needs `python3.14-venv` installed before `python3 -m venv` works.
+- **Paths are relative to where you run pytest.** Moving the bag tests meant changing `turtle_run` to `bags/turtle_run`.
 - **Newer ROS.** Turtlesim message types live in `turtlesim_msgs`, and `bag record` needs `--topics`.
 
 ---
@@ -320,6 +361,7 @@ A bag replays the same thing every time, which makes it great for repeatable inp
 
 | Date | What I did | Card |
 | --- | --- | --- |
+| Dec 25 | Cloned to the VM, venv with system site packages, moved talker and both bag tests in; 8 unit + 3 ROS tests pass; git from the terminal | JT-57 |
 | Dec 25 | Built this repo: structure, venv, moved FakeRobot/status/log tests in, GitHub Actions | JT-57 |
 | Dec 25 | Two pytest tests that replay the turtle bag and assert on pose x and y; broke each on purpose | JT-74 Done |
 | Dec 24 | Recorded a turtle run as a bag, bag info, replay with offset and pause/step, read it in Foxglove | JT-44 Done |
@@ -335,9 +377,10 @@ A bag replays the same thing every time, which makes it great for repeatable inp
 - [x] Project structure, venv, requirements, `.gitignore`
 - [x] Move FakeRobot, status, and log tests in from `selenium-py`
 - [x] GitHub Actions for unit tests
-- [ ] Move `talker.py`, `test_talker.py`, and `test_turtle_bag.py` in from the VM
+- [x] Move `talker.py`, `test_talker.py`, and `test_turtle_bag.py` in from the VM
 - [ ] Add a `ros` pytest marker in `pytest.ini`
 - [ ] Share bag playback through a fixture so both turtle checks use one replay (about 2 min down to 1)
 - [ ] Write a listener test
-- [ ] Remove the moved files from `selenium-py` in a separate PR
+- [ ] Remove the moved files from `selenium-py` and `~/ros_practice` in a separate PR
+- [ ] Give the VM more RAM (4 GB to 8 GB) so PyCharm stops getting killed
 - [ ] Archive the empty `ros2-practice` repo
