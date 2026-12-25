@@ -1,77 +1,114 @@
-# ROS Python Practice
+# ROS 2 + Python Testing Practice
 
-A small, work-in-progress repository for learning ROS through Python automation, testing, and hands-on practice. It is intended as a place to add focused examples of ROS workflows, including working with recorded bags.
+A hands-on learning log for ROS 2, Python, and automated testing. The focus is on small, observable checks: publish or replay input, listen to what a node produces, and assert that the result matches expectations.
 
-## Project status and ROS support
+> **Repository status:** The practice described here was done in an Ubuntu VM (`~/ros_practice`) and, for Python harness exercises, a separate `selenium-py` project. Those scripts, tests, and bag recordings are not checked into this repository yet; at present, it contains this README only.
 
-This repository currently contains no ROS packages, Python scripts, tests, automation configuration, or bag files. No ROS distribution, ROS 1/ROS 2 version, Python version, or operating system is specified or verified yet. The commands below are reference examples for the ROS environments noted; they do not imply that this repository has been tested with them.
+## Environment
 
-## Prerequisites
+- **ROS environment used:** Ubuntu 26.04 with ROS 2 Lyrical.
+- **Python version:** The exact version was not recorded.
+- `pytest`, `rclpy`, `turtlesim`, and the `launch_testing_ros` pytest plugin were available in the practice environment.
+- ROS 1 has not been tested as part of this work.
 
-- A working ROS installation and terminal environment for the ROS distribution you plan to use.
-- Python compatible with that ROS installation.
-- For the bag examples, the corresponding ROS bag command-line tools (`rosbag` for ROS 1 or `ros2 bag` for ROS 2).
-
-The repository does not currently declare Python dependencies or provide an install/setup script. Follow the installation instructions for your chosen ROS distribution, and source its environment before using ROS commands.
-
-## Get started
-
-Clone the repository and enter it:
+For a typical Ubuntu installation, source ROS before running ROS commands:
 
 ```bash
-git clone https://github.com/chipgoss/ros-python.git
-cd ros-python
+source /opt/ros/lyrical/setup.bash
 ```
 
-For a typical Linux installation, source the ROS environment in a Bash shell. Replace `<distro>` with your installed distribution; the path may differ on other platforms:
+## ROS concepts in practice
+
+| Concept | What it does |
+| --- | --- |
+| **Node** | A program with a focused job, such as publishing sensor data or controlling a robot. |
+| **Topic** | A named channel for ongoing publish/subscribe messages. |
+| **Service** | A request followed by a response, such as spawning a turtle. |
+| **Action** | A longer-running goal that can report feedback before it finishes. |
+| **Parameter** | A node setting that can be inspected or changed at runtime. |
+| **Bag** | A timestamped recording of ROS topic messages that can be inspected and replayed. |
+
+The robot's `cmd_vel` is in the robot's frame: positive linear `x` means forward relative to the robot. A turtlesim `Pose` message's `x` and `y` describe position in the map view. Which direction the robot moves on the map depends on its heading.
+
+## What I've practiced
+
+- Ran the ROS talker/listener example and verified published messages with `ros2 topic echo`.
+- Used turtlesim and keyboard teleop to publish `Twist` messages, inspected node/topic connections with `rqt_graph`, and sent an action goal.
+- Spawned a second turtle with a service call and changed the simulator background with a parameter.
+- Recorded a turtle drive, inspected the bag metadata, replayed from an offset, and viewed the recording in Foxglove.
+- Wrote two pytest checks that replay the turtle bag and assert that the turtle reached expected map coordinates. Both passed, and each was deliberately made to fail by changing its threshold to an impossible value.
+- In the separate `selenium-py` practice project, exercised Python test fixtures, boundary checks, deadline-based polling, subprocess output, and log scanning with a `FakeRobot`.
+
+## Record and replay a turtle bag
+
+In the sourced ROS environment, record velocity commands and poses. Stop with `Ctrl+C` to finish writing the bag:
 
 ```bash
-source /opt/ros/<distro>/setup.bash
+ros2 bag record --topics /turtle1/cmd_vel /turtle1/pose -o turtle_run
 ```
 
-There is no additional repository setup step yet.
-
-## Record and play bags
-
-Replace the example topic names with topics available in your ROS graph. Stop recording with `Ctrl+C`.
-
-**ROS 1:**
+Inspect the topics, message counts, and duration, then replay. The start offset skips the quiet beginning of this particular recording:
 
 ```bash
-rosbag record -O session.bag /topic_a /topic_b
-rosbag play session.bag
+ros2 bag info turtle_run
+ros2 bag play turtle_run --start-offset 60
 ```
 
-**ROS 2:**
+During playback, Space pauses and the right arrow steps one message. Bag replay is useful for repeatable perception/input checks; because the recording does not react to the robot, use a simulator such as Gazebo when testing behavior that depends on a changing world.
+
+## Pytest workflow
+
+The bag-replay tests subscribe to `/turtle1/pose`, collect `x` and `y` values in a callback, start bag playback from Python, and spin the listener while messages arrive. They then check movement in the intended direction:
+
+- `max(x) > 9` verifies the turtle moved to the right from its starting position near `x = 5.5`.
+- `min(y) < 3` verifies it moved down from near `y = 5.5`.
+
+Use `max` or `min` to check the direction that changed. For example, `max(y)` would only see the starting position and could pass even if the turtle never went down. The two checks took about two minutes together because each replayed the bag; sharing playback in a `conftest.py` fixture is a planned improvement.
+
+In the VM workspace containing the tests and `turtle_run` bag, run:
 
 ```bash
-ros2 bag record -o session /topic_a /topic_b
-ros2 bag play session
+cd ~/ros_practice
+python3 -m pytest test_turtle_bag.py
+python3 -m pytest test_turtle_bag.py -k test_turtle_goes_down
 ```
 
-ROS 1 writes the recording to a bag file; ROS 2 writes it to a bag directory. Keep generated recordings out of source control unless a small fixture is needed for a test.
+The same workspace also has a talker/listener test: a fixture initializes `rclpy`, subscribes to `chatter`, waits up to five seconds for a message, and checks that it heard `hello robot`. A quick failure can indicate a broken wait condition; a failure after the full timeout can indicate that no publisher was running.
 
-## Tests and automation
+## Useful ROS 2 commands
 
-There is no test suite or automation runner in the repository yet. When Python tests are added using `pytest`, run them from a terminal with the ROS environment sourced:
+| Command | Use |
+| --- | --- |
+| `ros2 run turtlesim turtlesim_node` | Start turtlesim. |
+| `ros2 run turtlesim turtle_teleop_key` | Drive it with the keyboard. Focus the teleop terminal before pressing keys. |
+| `ros2 node list` | List running nodes. |
+| `ros2 node info /talker` | Inspect a node's publishers and subscribers. |
+| `ros2 topic list` | List active topics. |
+| `ros2 topic echo /turtle1/pose` | Watch pose messages. |
+| `ros2 service call /spawn turtlesim_msgs/srv/Spawn "{x: 2.0, y: 2.0, theta: 0.0, name: 'turtle2'}"` | Spawn a turtle. |
+| `ros2 param set /turtlesim background_r 255` | Change a simulator parameter. |
+| `ros2 action send_goal /turtle1/rotate_absolute turtlesim_msgs/action/RotateAbsolute "{theta: 3.14}" --feedback` | Send an action goal and show feedback. |
+| `ros2 run rqt_graph rqt_graph` | Draw the node/topic connections. |
 
-```bash
-python -m pytest
-```
+## Lessons and next steps
 
-For ROS integration practice, tests can start or connect to the nodes they exercise, publish and inspect messages, and verify behavior during bag playback. Document any required ROS distribution, launch steps, and test dependencies alongside each example.
+- A pose stream can produce about 62 messages per second while the turtle is parked; `cmd_vel` may only publish when a key is pressed. Message count alone does not prove movement.
+- The subscription queue depth (`10` in `create_subscription`) is how many messages can wait to be handled, not a message limit or timeout.
+- Check copied test lines carefully: stale comments, the wrong comparison operator, or an old `min`/`max` can invalidate an otherwise plausible assertion. Use spaces consistently to avoid Python indentation errors.
+- Foxglove connects sparse samples with lines; the recorded sample points are the measurements.
 
-## Repository structure
+Planned practice:
 
-The project files currently present are:
+- Share bag playback through a fixture so both pose assertions use one replay.
+- Keep drilling the difference between robot-relative velocity and map coordinates.
+- Revisit the bag in Foxglove and compare plotted samples with the recorded messages.
+- Add the reproducible scripts, tests, setup notes, and appropriately small fixtures to this repository.
+
+## Repository contents
 
 ```text
 .
 └── README.md
 ```
 
-No placeholder directories or scripts are present yet.
-
-## Contributing
-
-This is a learning project and is a work in progress. Small, self-contained examples are welcome. Include the ROS distribution and Python version used, explain how to run the example, and add focused tests where practical. Keep generated bags and other large artifacts out of commits unless they are necessary, appropriately sized test fixtures.
+Contributions that add examples should identify the ROS distribution and test prerequisites, provide commands that can be repeated from a clean environment, and avoid checking in large generated bag files.
