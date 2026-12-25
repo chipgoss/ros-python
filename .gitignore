@@ -11,3 +11,5 @@ bags/
 
 # PyCharm settings
 .idea/
+# editor swap files
+*.swp
