@@ -12,7 +12,7 @@ def listener():
     node.destroy_node()
     rclpy.shutdown()
 
-def test_talker_says_hello(listener):
+def test_talker_says_hello(listener, talker):
     heard = []
 
     def on_message(msg):

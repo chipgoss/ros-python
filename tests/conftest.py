@@ -1,4 +1,6 @@
 import pytest
+import time
+import subprocess
 
 from robot_sim.fake_robot import FakeRobot
 
@@ -7,3 +9,10 @@ from robot_sim.fake_robot import FakeRobot
 @pytest.fixture
 def robot():
     return FakeRobot()
+
+@pytest.fixture
+def talker():
+    proc = subprocess.Popen(["python3", "robot_sim/talker.py"])
+    time.sleep(1)
+    yield proc
+    proc.terminate()
