@@ -1,10 +1,10 @@
-# ROS 2 + Python Testing Practice
+# ros-python
 
-![Unit tests](https://github.com/chipgoss/ros-python/actions/workflows/tests.yaml/badge.svg)
+![Tests](https://github.com/chipgoss/ros-python/actions/workflows/tests.yaml/badge.svg)
 
 A practice framework for testing robot software with **Python**, **pytest**, and **ROS 2**.
 
-The idea is simple: give the robot an input (a command, a recording, a fake sensor), watch what it does, and assert on what it did. Tests that need no ROS run everywhere, including GitHub Actions. Tests that need a live ROS 2 system run on the Ubuntu VM.
+The idea is simple: give the robot an input (a command, a recording, a fake sensor), watch what it does, and assert on what it did. Unit tests need no ROS and run anywhere. ROS tests need ROS 2, so they run on the Ubuntu VM and in GitHub Actions inside the official ROS Docker image.
 
 ---
 
@@ -17,6 +17,7 @@ The idea is simple: give the robot an input (a command, a recording, a fake sens
 - [Running the tests](#running-the-tests)
 - [What each test proves](#what-each-test-proves)
 - [Continuous integration](#continuous-integration)
+- [How CI runs the ROS tests](#how-ci-runs-the-ros-tests)
 - [How work gets done here](#how-work-gets-done-here)
 - [ROS 2 quick reference](#ros-2-quick-reference)
 - [Lessons learned](#lessons-learned)
@@ -34,34 +35,34 @@ ros-python/
 ├── .gitignore                  # keeps .venv, caches, bags, and .idea out of git
 ├── .github/
 │   └── workflows/
-│       └── tests.yaml          # runs the unit tests on push, PR, and a weekday schedule
+│       └── tests.yaml          # two jobs: unit tests, and ROS tests in a ROS container
 ├── robot_sim/                  # the "product" side: code under test
 │   ├── __init__.py
 │   ├── fake_robot.py           # FakeRobot: battery, drive, charge, is_ready
 │   ├── robot_status.py         # tiny program that prints "Status: Ready"
-│   └── talker.py               # ROS node: publishes "hello robot" on chatter every second
+│   └── talker.py               # ROS node that publishes "hello robot" on chatter
 └── tests/                      # the testing side
     ├── __init__.py
-    ├── conftest.py             # shared fixtures (the robot fixture)
+    ├── conftest.py             # shared fixtures: robot, talker
     ├── unit/                   # no ROS needed; runs anywhere
     │   ├── __init__.py
     │   ├── test_fake_robot.py
     │   ├── test_robot_reports_ready.py
     │   └── test_log_has_no_errors.py
-    ├── ros/                    # needs a running ROS 2 system (VM only)
+    ├── ros/                    # needs ROS 2 (VM, or CI's ROS container)
     │   ├── __init__.py
     │   ├── test_talker.py
     │   └── test_turtle_bag.py
-    └── data/
-        └── robot.log           # sample log the log check reads
-
-bags/                           # git-ignored; lives on the VM only
-└── turtle_run/                 # the recorded turtle run the bag tests replay
+    └── data/                   # test inputs, committed to git
+        ├── robot.log           # sample log the log check reads
+        └── turtle_run/         # recorded turtle bag (536 KB, small enough to commit)
 ```
 
 **Why the split?** `robot_sim` is the thing being tested. `tests` is the thing doing the testing. Keeping them apart is how real projects are laid out, and it means a test can never quietly depend on something it shouldn't.
 
 **Why `robot_sim` and not `robot`?** The fixture is already named `robot`. Two things with the same name is asking for confusion.
+
+**Why the bag lives in `tests/data`:** it's test input, so it lives with the tests, and CI needs it in git. The top-level `bags/` folder stays git-ignored for scratch recordings. Rule of thumb: commit a bag only if it's small (a few MB). Big ones go in Git LFS or get recorded fresh.
 
 ---
 
@@ -70,11 +71,11 @@ bags/                           # git-ignored; lives on the VM only
 | Folder | Needs ROS? | Runs where | Example |
 | --- | --- | --- | --- |
 | `tests/unit` | No | Windows, VM, GitHub Actions | Battery never drops below 0 |
-| `tests/ros` | Yes | Ubuntu VM only | Talker publishes "hello robot" on `chatter` |
+| `tests/ros` | Yes | Ubuntu VM, GitHub Actions (ROS container) | Talker publishes "hello robot" on `chatter` |
 
 A **unit test** checks one small piece on its own, like the `FakeRobot` class. It is fast and needs nothing installed but pytest.
 
-A **ROS test** starts or listens to real ROS 2 nodes and topics. It needs `rclpy` and a sourced ROS environment, so it can't run on GitHub's machines.
+A **ROS test** starts or listens to real ROS 2 nodes and topics. It needs `rclpy` and a sourced ROS environment. A plain GitHub runner has no ROS, so CI runs these inside the `ros:lyrical` Docker image.
 
 ---
 
@@ -103,13 +104,7 @@ Environment: Ubuntu 26.04, ROS 2 Lyrical, Python 3.14.4, pytest 9.0.2.
 source /opt/ros/lyrical/setup.bash
 ```
 
-2. Ubuntu doesn't ship the venv module by default. Install it once:
-
-```bash
-sudo apt install python3.14-venv
-```
-
-3. Clone the repo (on the VM it lives at `~/PycharmProjects/ros-python`) and create the venv. **Check "Inherit packages from base interpreter"** when creating it in PyCharm, or use the flag below. Without it, the venv can't see `rclpy`, which comes from the ROS install, not from pip.
+2. Clone the repo and create the venv. **Check "Inherit packages from base interpreter"** when creating it in PyCharm, or use the flag below. Without it, the venv can't see `rclpy`, which comes from the ROS install, not from pip.
 
 ```bash
 python3 -m venv --system-site-packages .venv
@@ -117,29 +112,11 @@ source .venv/bin/activate
 pip install -r requirements.txt
 ```
 
-4. Quick check that ROS is visible:
+3. Quick check that ROS is visible:
 
 ```bash
 python3 -c "import rclpy; print('rclpy OK')"
 ```
-
-5. Put the bag where the tests expect it. The bag tests replay `bags/turtle_run`, relative to the repo root. Bags are git-ignored, so copy or record it there yourself:
-
-```bash
-mkdir -p bags
-cp -r ~/ros_practice/turtle_run bags/
-```
-
-**PyCharm on the VM:** with 4 GB of RAM, PyCharm gets killed (signal 9, out of memory). Until the VM gets more RAM, do git from the terminal instead:
-
-```bash
-git switch -c my-branch
-git add .
-git commit -m "Say what changed"
-git push -u origin my-branch
-```
-
-Pushing from the terminal asks for a GitHub personal access token, not your password. Paste it when prompted; never put it in a file in the repo.
 
 ---
 
@@ -150,7 +127,7 @@ Always run from the `ros-python` root folder. Two tests find their files by a pa
 | Command | What it runs |
 | --- | --- |
 | `pytest tests/unit -v` | All unit tests, each listed by name |
-| `pytest tests/ros -v` | All ROS tests (VM, ROS sourced) |
+| `pytest tests/ros -v` | All ROS tests (VM, ROS sourced). No need to start the talker yourself: the fixture does it |
 | `pytest -v` | Everything |
 | `pytest tests/unit/test_fake_robot.py::test_polling -v` | One single test |
 | `pytest -k battery -v` | Every test with "battery" in its name |
@@ -199,16 +176,25 @@ Note: a `WARN:` line passes. A test only catches what you tell it to look for.
 
 | Test | What it checks |
 | --- | --- |
-| `test_talker.py` | A fixture starts `rclpy`, subscribes to `chatter`, waits up to 5 s, and asserts it heard `hello robot` |
-| `test_turtle_bag.py` | Replays the `turtle_run` bag and checks the turtle moved right (`max(x) > 9`) and down (`min(y) < 3`) |
+| `test_talker.py` | Subscribes to `chatter`, waits up to 5 s, and asserts it heard `hello robot`. Uses two fixtures: `listener` and `talker` |
+| `test_turtle_bag.py` | Replays `tests/data/turtle_run` and checks the turtle moved right (`max(x) > 9`) and down (`min(y) < 3`) |
 
-**Before running:** the talker test needs the talker running in a second terminal (ROS sourced, from the repo root):
+**The `talker` fixture** (in `conftest.py`) is setup and teardown for the talker test. If the test needs it running, it's setup, so it goes in a fixture:
 
-```bash
-python3 robot_sim/talker.py
+```python
+@pytest.fixture
+def talker():
+    proc = subprocess.Popen(["python3", "robot_sim/talker.py"])  # start the talker in the background
+    time.sleep(1)                                               # give it a second to come up
+    yield proc                                                  # the test runs here
+    proc.terminate()                                            # teardown: stop the talker
 ```
 
-The bag tests start their own playback, so nothing else needs to run. Close turtlesim first so the only pose messages come from the bag. Each bag test replays about a minute, so `pytest tests/ros -v` takes about 2 minutes.
+`Popen` starts a program and doesn't wait for it, so it runs in the background. A test asks for a fixture by putting its name in the parentheses: `def test_talker(listener, talker):`. No import needed; pytest finds it in `conftest.py`.
+
+After the talker test passes you'll see a `ExternalShutdownException` traceback. That's the talker being cut off by `terminate()`, not a failure. It means the teardown worked.
+
+**Proof it's real:** with the fixture removed and no talker running, the test fails after about 5.5 s.
 
 **Reading a ROS failure by its timing:** a failure in under a second means the wait loop never ran (a test bug). A failure after the full 5 s means it waited and heard nothing (the publisher is probably down).
 
@@ -216,7 +202,14 @@ The bag tests start their own playback, so nothing else needs to run. Close turt
 
 ## Continuous integration
 
-`.github/workflows/tests.yaml` runs `pytest tests/unit -v` on Python 3.14:
+`.github/workflows/tests.yaml` has two jobs that run side by side:
+
+| Job | Runs on | Runs |
+| --- | --- | --- |
+| `unit` | Plain `ubuntu-latest`, Python 3.14 | `pytest tests/unit -v` (8 tests) |
+| `ros` | `ubuntu-latest` inside the `ros:lyrical` container | `pytest tests/ros -v` (3 tests) |
+
+Both run:
 
 - on every push to `main`
 - on every pull request into `main`
@@ -226,7 +219,46 @@ Scheduled runs can start late. GitHub queues them, so a delay is normal.
 
 **Cron time math:** UTC is Eastern + 5 in winter and Eastern + 4 in summer. The cron line stays fixed, so the run shifts an hour when the clocks change.
 
-ROS tests are left out of CI on purpose: GitHub's runners have no ROS installed.
+Every run starts on a brand-new, empty machine. Nothing carries over from the last run, so anything a test needs has to be in git or installed by the YAML.
+
+---
+
+## How CI runs the ROS tests
+
+A plain GitHub runner is empty Ubuntu with no ROS. Two ways to fix that:
+
+1. Add a step that installs ROS every run (slow, and ROS is picky about the Ubuntu version).
+2. **Run the job inside a ROS Docker image** (what this repo does). ROS comes already installed.
+
+The whole trick is one line under the job:
+
+```yaml
+  ros:
+    runs-on: ubuntu-latest
+    container: ros:lyrical     # GitHub pulls this image from Docker Hub and runs every step inside it
+    defaults:
+      run:
+        shell: bash            # needed so 'source' works
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install turtlesim messages and pytest
+        run: |
+          apt-get update
+          apt-get install -y ros-lyrical-turtlesim-msgs python3-pytest
+      - name: Run ROS tests
+        run: |
+          source /opt/ros/lyrical/setup.bash
+          pytest tests/ros -v
+```
+
+Notes:
+
+- Order matters: checkout first (pulls the code down), then installs, then tests.
+- `ros:lyrical` is public on Docker Hub, so no credentials. A private image (like on JFrog) would need a username and token stored in **GitHub Secrets**, never in the file.
+- The image is "ros-base": it has `rclpy`, `std_msgs`, and `ros2 bag`, but not turtlesim, so the turtle message types get installed with `apt`.
+- Each `run:` step is a fresh shell, so `source /opt/ros/lyrical/setup.bash` goes in the same step as `pytest`.
+- The bag test needs its bag in git (`tests/data/turtle_run`), and the talker test needs the `talker` fixture. Without those two, the YAML alone isn't enough.
+- Same idea as Maven dependencies or a Jenkins agent image: you declare what the build needs, and the runner pulls it in.
 
 ---
 
@@ -350,9 +382,6 @@ A bag replays the same thing every time, which makes it great for repeatable inp
 - **TabError.** A tab and spaces look identical. Retype the indent with the space bar.
 - **Foxglove sloping lines.** With few messages, the graph joins the dots. Only the dots are real.
 - **Teleop keys.** Arrows publish `cmd_vel`; letter keys use the `rotate_absolute` action. Click the teleop terminal, not the turtle window.
-- **Fail it on purpose, then read the timing.** With the talker stopped, the talker test failed after the full 5.5 s: it waited and heard nothing, so the publisher was down, not the test.
-- **The venv can't see `rclpy` without `--system-site-packages`,** and Ubuntu needs `python3.14-venv` installed before `python3 -m venv` works.
-- **Paths are relative to where you run pytest.** Moving the bag tests meant changing `turtle_run` to `bags/turtle_run`.
 - **Newer ROS.** Turtlesim message types live in `turtlesim_msgs`, and `bag record` needs `--topics`.
 
 ---
@@ -361,7 +390,8 @@ A bag replays the same thing every time, which makes it great for repeatable inp
 
 | Date | What I did | Card |
 | --- | --- | --- |
-| Dec 25 | Cloned to the VM, venv with system site packages, moved talker and both bag tests in; 8 unit + 3 ROS tests pass; git from the terminal | JT-57 |
+| Dec 28 | Moved the bag into `tests/data`, wrote the `talker` fixture in nano, added a ROS job to CI (`ros:lyrical` container) | JT-57 |
+| Dec 26 | Moved the ROS tests to the VM clone from the terminal: venv with `--system-site-packages`, GitHub token, all 11 tests green | JT-57 |
 | Dec 25 | Built this repo: structure, venv, moved FakeRobot/status/log tests in, GitHub Actions | JT-57 |
 | Dec 25 | Two pytest tests that replay the turtle bag and assert on pose x and y; broke each on purpose | JT-74 Done |
 | Dec 24 | Recorded a turtle run as a bag, bag info, replay with offset and pause/step, read it in Foxglove | JT-44 Done |
@@ -378,9 +408,13 @@ A bag replays the same thing every time, which makes it great for repeatable inp
 - [x] Move FakeRobot, status, and log tests in from `selenium-py`
 - [x] GitHub Actions for unit tests
 - [x] Move `talker.py`, `test_talker.py`, and `test_turtle_bag.py` in from the VM
+- [x] Move the turtle bag into `tests/data` so CI can use it
+- [x] `talker` fixture: the test starts and stops its own talker
+- [x] ROS tests in GitHub Actions via the `ros:lyrical` container
 - [ ] Add a `ros` pytest marker in `pytest.ini`
 - [ ] Share bag playback through a fixture so both turtle checks use one replay (about 2 min down to 1)
 - [ ] Write a listener test
-- [ ] Remove the moved files from `selenium-py` and `~/ros_practice` in a separate PR
-- [ ] Give the VM more RAM (4 GB to 8 GB) so PyCharm stops getting killed
+- [ ] Add a `test_log_has_no_warnings` test (WARN slips past the error check)
+- [ ] Make `talker.py` exit quietly when stopped (catch `ExternalShutdownException`)
+- [ ] Remove the moved files from `selenium-py` in a separate PR
 - [ ] Archive the empty `ros2-practice` repo
