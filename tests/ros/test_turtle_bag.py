@@ -18,7 +18,7 @@ def test_turtle_reaches_right_side():
     rclpy.init()                          # start ROS
     listener = PoseListener()             # make our listener
     bag = subprocess.Popen(
-        ['ros2', 'bag', 'play', 'bags/turtle_run',
+        ['ros2', 'bag', 'play', 'tests/data/turtle_run',
          '--start-offset', '60'])         # play the bag, skip the dead air
 
     while bag.poll() is None:             # while the bag is still playing
@@ -31,7 +31,7 @@ def test_turtle_goes_down():
     rclpy.init()                          # start ROS
     listener = PoseListener()             # make our listener
     bag = subprocess.Popen(
-        ['ros2', 'bag', 'play', 'bags/turtle_run',
+        ['ros2', 'bag', 'play', 'tests/data/turtle_run',
          '--start-offset', '60'])         # play the bag, skip the dead air
 
     while bag.poll() is None:             # while the bag is still playing
