@@ -32,6 +32,7 @@ The idea is simple: give the robot an input (a command, a recording, a fake sens
 ros-python/
 ├── README.md
 ├── requirements.txt            # pytest (rclpy comes from the ROS install, not pip)
+├── pytest.ini                  # registers the "ros" marker
 ├── .gitignore                  # keeps .venv, caches, bags, and .idea out of git
 ├── .github/
 │   └── workflows/
@@ -51,6 +52,7 @@ ros-python/
     │   └── test_log_has_no_errors.py
     ├── ros/                    # needs ROS 2 (VM, or CI's ROS container)
     │   ├── __init__.py
+    │   ├── conftest.py         # ROS-only fixtures: PoseListener + shared bag replay
     │   ├── test_talker.py
     │   └── test_turtle_bag.py
     └── data/                   # test inputs, committed to git
@@ -129,6 +131,8 @@ Always run from the `ros-python` root folder. Two tests find their files by a pa
 | `pytest tests/unit -v` | All unit tests, each listed by name |
 | `pytest tests/ros -v` | All ROS tests (VM, ROS sourced). No need to start the talker yourself: the fixture does it |
 | `pytest -v` | Everything |
+| `pytest -m ros -v` | Only tests labeled `ros` (VM or CI) |
+| `pytest -m "not ros" -v` | Everything except `ros` tests (works on the VM; on Windows use `pytest tests/unit`, because just opening the ROS files needs `rclpy`) |
 | `pytest tests/unit/test_fake_robot.py::test_polling -v` | One single test |
 | `pytest -k battery -v` | Every test with "battery" in its name |
 | `pytest -s` | Show `print()` output instead of hiding it |
@@ -177,7 +181,7 @@ Note: a `WARN:` line passes. A test only catches what you tell it to look for.
 | Test | What it checks |
 | --- | --- |
 | `test_talker.py` | Subscribes to `chatter`, waits up to 5 s, and asserts it heard `hello robot`. Uses two fixtures: `listener` and `talker` |
-| `test_turtle_bag.py` | Replays `tests/data/turtle_run` and checks the turtle moved right (`max(x) > 9`) and down (`min(y) < 3`) |
+| `test_turtle_bag.py` | Uses the shared `bag` fixture and checks the turtle moved right (`max(bag.xs) > 9`) and down (`min(bag.ys) < 3`) |
 
 **The `talker` fixture** (in `conftest.py`) is setup and teardown for the talker test. If the test needs it running, it's setup, so it goes in a fixture:
 
@@ -195,6 +199,60 @@ def talker():
 After the talker test passes you'll see a `ExternalShutdownException` traceback. That's the talker being cut off by `terminate()`, not a failure. It means the teardown worked.
 
 **Proof it's real:** with the fixture removed and no talker running, the test fails after about 5.5 s.
+
+### Two conftests, stacked
+
+| File | Loaded for | Holds |
+| --- | --- | --- |
+| `tests/conftest.py` | every test | `robot`, `talker` (no ROS imports at the top) |
+| `tests/ros/conftest.py` | only tests in `tests/ros` | `PoseListener`, `bag` (imports `rclpy`) |
+
+Pytest stacks them: ROS tests get both, unit tests only see the top one. That keeps `import rclpy` away from the unit tests, so they still run on Windows.
+
+### The shared `bag` fixture
+
+Both turtle tests used to replay the bag themselves: two replays, about 2 minutes. Now the fixture replays it once and both tests read the same poses. CI's ros job dropped to about 1 minute.
+
+```python
+@pytest.fixture(scope="module")                 # runs once for the whole file
+def bag():
+    rclpy.init()                                # start ROS
+    listener = PoseListener()                   # subscribes to /turtle1/pose
+    proc = subprocess.Popen(["ros2", "bag", "play", "tests/data/turtle_run",
+                             "--start-offset", "60"])   # skip the dead air
+    while proc.poll() is None:                  # while the bag is still playing
+        rclpy.spin_once(listener, timeout_sec=0.1)      # hand over waiting messages
+    listener.destroy_node()                     # clean up
+    rclpy.shutdown()
+    yield listener                              # tests read listener.xs / listener.ys
+```
+
+Each test is now one line:
+
+```python
+@pytest.mark.ros
+def test_turtle_reaches_right_side(bag):
+    assert max(bag.xs) > 9      # drove right: x went from 5.5 to about 10.4
+```
+
+Notes:
+
+- No teardown after `yield`: the loop already waited for the bag to finish.
+- The `xs` / `ys` lists survive `destroy_node()`. They're plain Python lists on the object.
+- Don't give a fixture a parameter with the same name as an import. `def bag(rclpy=None):` hid the real `rclpy` and caused `'NoneType' object has no attribute 'init'`. Copilot suggested it to silence a red squiggle. Ask: did the fix solve the cause, or just hide the error?
+- Later, when there's a second bag: let each test pick its bag with indirect parametrize. Not built yet on purpose (backlog).
+
+### The `ros` marker
+
+`pytest.ini` registers the label so pytest knows it's on purpose:
+
+```ini
+[pytest]
+markers =
+    ros: tests that need ROS 2 running
+```
+
+Put `@pytest.mark.ros` above a test (needs `import pytest`). Markers can be anything: `smoke`, `slow`, `hardware`. One per line under `markers =`, no commas.
 
 **Reading a ROS failure by its timing:** a failure in under a second means the wait loop never ran (a test bug). A failure after the full 5 s means it waited and heard nothing (the publisher is probably down).
 
@@ -307,7 +365,7 @@ A robot is programs (nodes) talking over channels (topics). QA tests what goes i
 
 ### Anatomy of the bag test
 
-Play a recording, listen on a topic, check a value. Same shape as a Selenium test: set up, act, assert, clean up.
+Play a recording, listen on a topic, check a value. Same shape as a Selenium test: set up, act, assert, clean up. (This is the original one-test version. The setup now lives in the shared `bag` fixture; see "The shared `bag` fixture" above.)
 
 1. Start ROS and make a listener node that subscribes to `/turtle1/pose`.
 2. On every pose message, ROS calls the callback, which saves `x` and `y` into lists (about 62 a second).
@@ -377,6 +435,9 @@ A bag replays the same thing every time, which makes it great for repeatable inp
 - **A check with a side effect can lie.** Calling `is_ready()` inside the assert counted as an extra try. Use a flag instead.
 - **A delete isn't real until it's committed.**
 - **Verify what Copilot writes.** It suggested `--maxfail` and `-q`, which would stop at the first failure and hide test names. `-v` was the right call.
+- **Commit before you switch branches or roll back.** Uncommitted work isn't on any branch; it sits in the one project folder. Rolling it back throws away the only copy.
+- **Error vs failure tells you where to look.** Two *errors* meant the `bag` fixture broke in setup, not the asserts.
+- **Gray import = unused. Red squiggle = can't be found** (e.g. `rclpy` on Windows, where ROS isn't installed).
 - **Read the whole error name.** `AttributeError` is not `AssertionError`.
 - **Copy-paste carry-over.** Copying a test kept the old `min`, `<`, and comment. Check every line you didn't mean to keep.
 - **TabError.** A tab and spaces look identical. Retype the indent with the space bar.
@@ -390,6 +451,7 @@ A bag replays the same thing every time, which makes it great for repeatable inp
 
 | Date | What I did | Card |
 | --- | --- | --- |
+| Dec 29 | `ros` marker + `pytest.ini`; shared `bag` fixture in `tests/ros/conftest.py` (ros job ~1 min, down from a few); fixed a `rclpy=None` parameter Copilot slipped in; removed robot files from `selenium-py` | JT-57 |
 | Dec 28 | Moved the bag into `tests/data`, wrote the `talker` fixture in nano, added a ROS job to CI (`ros:lyrical` container) | JT-57 |
 | Dec 26 | Moved the ROS tests to the VM clone from the terminal: venv with `--system-site-packages`, GitHub token, all 11 tests green | JT-57 |
 | Dec 25 | Built this repo: structure, venv, moved FakeRobot/status/log tests in, GitHub Actions | JT-57 |
@@ -411,10 +473,11 @@ A bag replays the same thing every time, which makes it great for repeatable inp
 - [x] Move the turtle bag into `tests/data` so CI can use it
 - [x] `talker` fixture: the test starts and stops its own talker
 - [x] ROS tests in GitHub Actions via the `ros:lyrical` container
-- [ ] Add a `ros` pytest marker in `pytest.ini`
-- [ ] Share bag playback through a fixture so both turtle checks use one replay (about 2 min down to 1)
+- [x] Add a `ros` pytest marker in `pytest.ini`
+- [x] Share bag playback through a fixture so both turtle checks use one replay (about 2 min down to 1)
+- [ ] Let each test pick its bag (indirect parametrize) once there's a second bag
 - [ ] Write a listener test
 - [ ] Add a `test_log_has_no_warnings` test (WARN slips past the error check)
 - [ ] Make `talker.py` exit quietly when stopped (catch `ExternalShutdownException`)
-- [ ] Remove the moved files from `selenium-py` in a separate PR
+- [x] Remove the moved files from `selenium-py` in a separate PR
 - [ ] Archive the empty `ros2-practice` repo
