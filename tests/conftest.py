@@ -20,7 +20,8 @@ def talker():
 # Bag fixture that runs the bag file in a subprocess.
 @pytest.fixture(scope="module")
 def bag():
-    proc = subprocess.Popen(["ros2", "bag", "play", "tests/data/turtle_run"])
+    proc = subprocess.Popen(["ros2", "bag", "play", "tests/data/turtle_run",
+         '--start-offset', '60'])
     time.sleep(1)
     yield proc
     proc.terminate()
