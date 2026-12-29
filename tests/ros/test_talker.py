@@ -12,6 +12,7 @@ def listener():
     node.destroy_node()
     rclpy.shutdown()
 
+@pytest.mark.ros
 def test_talker_says_hello(listener, talker):
     heard = []
 

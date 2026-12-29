@@ -1,3 +1,4 @@
+import pytest
 import rclpy                       # ROS for Python
 from rclpy.node import Node        # the base for our listener
 from turtlesim_msgs.msg import Pose  # the pose message type
@@ -14,6 +15,8 @@ class PoseListener(Node):          # our little ROS listener
     def on_pose(self, msg):
         self.xs.append(msg.x)      # every message, save its x
         self.ys.append(msg.y)
+
+@pytest.mark.ros
 def test_turtle_reaches_right_side():
     rclpy.init()                          # start ROS
     listener = PoseListener()             # make our listener
@@ -27,6 +30,7 @@ def test_turtle_reaches_right_side():
     rclpy.shutdown()                      # stop ROS
     assert max(listener.xs) > 9           # did he reach the right side?
 
+@pytest.mark.ros
 def test_turtle_goes_down():
     rclpy.init()                          # start ROS
     listener = PoseListener()             # make our listener
