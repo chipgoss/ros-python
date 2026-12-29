@@ -1,5 +1,6 @@
 import pytest
 import subprocess
+import rclpy
 
 from rclpy.node import Node        # the base for our listener
 from turtlesim_msgs.msg import Pose  # the pose message type
