@@ -18,7 +18,7 @@ class PoseListener(Node):          # our little ROS listener
 
 # Bag fixture that runs the bag file in a subprocess.
 @pytest.fixture(scope="module")
-def bag():
+def bag(rclpy=None):
     rclpy.init()                          # start ROS
     listener = PoseListener()             # make our listener
     proc = subprocess.Popen(["ros2", "bag", "play", "tests/data/turtle_run",
