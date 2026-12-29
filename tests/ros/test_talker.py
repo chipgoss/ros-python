@@ -4,14 +4,6 @@ import rclpy
 from rclpy.node import Node
 from std_msgs.msg import String
 
-@pytest.fixture
-def listener():
-    rclpy.init()
-    node = Node('test_listener')
-    yield node
-    node.destroy_node()
-    rclpy.shutdown()
-
 @pytest.mark.ros
 def test_talker_says_hello(listener, talker):
     heard = []

@@ -1,6 +1,7 @@
 import pytest
 import subprocess
 import rclpy
+import time
 
 from rclpy.node import Node        # the base for our listener
 from turtlesim_msgs.msg import Pose  # the pose message type
@@ -29,3 +30,18 @@ def bag():
     listener.destroy_node()               # clean up the listener
     rclpy.shutdown()                      # stop ROS
     yield listener
+
+@pytest.fixture
+def talker():
+    proc = subprocess.Popen(["python3", "robot_sim/talker.py"])
+    time.sleep(1)
+    yield proc
+    proc.terminate()
+
+@pytest.fixture
+def listener():
+    rclpy.init()
+    node = Node('test_listener')
+    yield node
+    node.destroy_node()
+    rclpy.shutdown()
