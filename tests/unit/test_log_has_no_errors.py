@@ -9,7 +9,7 @@ def test_log_has_no_warn(log_lines):
     warn_lines = [
         (number, line)
         for number, line in enumerate(log_lines, start=1)
-        if "warn" in line.lower()
+        if "warn" in line.lower() 
         and not any(message.lower() in line.lower() for message in expected)
     ]
     assert warn_lines == []

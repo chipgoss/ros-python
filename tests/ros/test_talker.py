@@ -1,7 +1,6 @@
 import time
 import pytest
 import rclpy
-from rclpy.node import Node
 from std_msgs.msg import String
 
 @pytest.mark.ros
