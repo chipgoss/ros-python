@@ -3,6 +3,7 @@ import time
 import rclpy
 from std_msgs.msg import String
 
+@pytest.mark.ros
 def test_talker_keeps_talking(listener, talker):
     heard = []
 
@@ -15,5 +16,5 @@ def test_talker_keeps_talking(listener, talker):
     while time.time() < deadline:
         rclpy.spin_once(listener, timeout_sec=0.1)
 
-    assert heard[0] == "hello robot"
     assert len(heard) >= 3, "Expected at least 3 messages, but heard only {}".format(len(heard))
+    assert heard[0] == "hello robot"
