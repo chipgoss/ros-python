@@ -1,6 +1,7 @@
 import rclpy
 from rclpy.node import Node
 from std_msgs.msg import String
+from rclpy.executors import ExternalShutdownException
 
 class Talker(Node):
     def __init__(self):
@@ -15,7 +16,12 @@ class Talker(Node):
 
 def main():
     rclpy.init()
-    rclpy.spin(Talker())
+    try:
+        rclpy.spin(Talker())
+    except ExternalShutdownException:
+        pass
+    finally:
+        rclpy.try_shutdown()
 
 if __name__ == '__main__':
     main()
