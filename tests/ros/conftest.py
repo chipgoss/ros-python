@@ -31,6 +31,7 @@ def bag():
     rclpy.shutdown()                      # stop ROS
     yield listener
 
+# Publisher node: talks on the chatter topic
 @pytest.fixture
 def talker():
     proc = subprocess.Popen(["python3", "robot_sim/talker.py"])
@@ -38,6 +39,7 @@ def talker():
     yield proc
     proc.terminate()
 
+# Listener node: listens on the chatter topic
 @pytest.fixture
 def listener():
     rclpy.init()
